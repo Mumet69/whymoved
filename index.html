@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhyMoved — Solana token analyst agent (CoinGecko × Solana)</title>
+<meta name="description" content="WhyMoved is an autonomous analyst agent: give it a Solana token and it cross-checks CoinGecko market data against live Solana on-chain state, then issues a cited watch / investigate / avoid decision.">
+<style>
+  :root{--bg:#0b0f17;--panel:#121826;--panel2:#0f1420;--line:#22304a;--txt:#e8eefc;--mut:#93a4c4;--acc:#14f195;--acc2:#9945ff;--warn:#ffb020;--bad:#ff5470;--good:#14f195;--chip:#1a2438}
+  *{box-sizing:border-box} body{margin:0;font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#2a1650 0,transparent 60%),radial-gradient(800px 400px at 0 0,#06351f 0,transparent 55%),var(--bg);color:var(--txt)}
+  .wrap{max-width:1060px;margin:0 auto;padding:28px 18px 70px}
+  h1{font-size:34px;margin:0;letter-spacing:-.5px} h1 .g{background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{color:var(--mut);max-width:760px;margin:8px 0 20px}
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}
+  .row{display:flex;gap:10px;flex-wrap:wrap} input[type=text]{flex:1;min-width:260px;background:#0a0e18;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:12px 14px;font-size:15px}
+  input.small{flex:0 1 300px;min-width:200px;padding:9px 12px;font-size:13px}
+  button{background:linear-gradient(90deg,var(--acc),#7c5cff);border:0;color:#06130c;font-weight:700;border-radius:10px;padding:12px 20px;cursor:pointer;font-size:15px}
+  button.ghost{background:var(--chip);color:var(--txt);border:1px solid var(--line);font-weight:600;padding:8px 14px;font-size:13px}
+  button:disabled{opacity:.5;cursor:wait}
+  .chip{background:var(--chip);border:1px solid var(--line);color:var(--txt);border-radius:999px;padding:6px 14px;cursor:pointer;font-size:13px;font-weight:600}
+  .chip:hover{border-color:var(--acc)}
+  .mut{color:var(--mut)} .small{font-size:13px} .mono{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;word-break:break-all}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+  .stat{background:#0a0e18;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .stat b{display:block;font-size:17px} .stat span{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.4px}
+  .pos{color:var(--good)} .neg{color:var(--bad)}
+  .decision{font-size:22px;font-weight:800;letter-spacing:.5px}
+  .d-INVESTIGATE{color:var(--good)} .d-WATCH{color:var(--warn)} .d-AVOID{color:var(--bad)}
+  ul.reasons{margin:8px 0;padding-left:20px} ul.reasons li{margin:5px 0}
+  .tag{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px;margin:2px 4px 2px 0;color:var(--mut)}
+  table{width:100%;border-collapse:collapse;font-size:13.5px} td,th{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left} th{color:var(--mut);font-weight:600}
+  a{color:var(--acc)} .err{color:var(--bad)} .warnbox{border-left:3px solid var(--warn);padding:6px 12px;background:#1c1607;border-radius:0 10px 10px 0;margin:10px 0}
+  .okbox{border-left:3px solid var(--good);padding:6px 12px;background:#071c12;border-radius:0 10px 10px 0;margin:10px 0}
+  details{margin-top:10px} summary{cursor:pointer;color:var(--mut)}
+  .foot{color:var(--mut);font-size:12.5px;margin-top:26px}
+  canvas{width:100%;height:140px;display:block}
+  .scorebar{height:10px;background:#0a0e18;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+  .scorebar i{display:block;height:100%;background:linear-gradient(90deg,var(--bad),var(--warn),var(--good))}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Why<span class="g">Moved</span></h1>
+  <p class="sub">An autonomous Solana token analyst agent. Give it a token — it cross-checks <b>CoinGecko market data</b> against <b>live Solana on-chain state</b> (mint authorities, supply, holder concentration, recent activity), then issues a cited <b>INVESTIGATE / WATCH / AVOID</b> decision with the numbers behind it. No hardcoded prices: every figure is fetched live and timestamped.</p>
+
+  <div class="card">
+    <div class="row">
+      <input id="q" type="text" placeholder="Solana mint address, CoinGecko id, or symbol — e.g. DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263 or bonk" autocomplete="off" spellcheck="false">
+      <button id="go">Analyze</button>
+    </div>
+    <div class="row" style="margin-top:12px" id="presets"></div>
+    <details>
+      <summary>Optional: CoinGecko demo API key &amp; custom Solana RPC (recommended for rate limits)</summary>
+      <div class="row" style="margin-top:10px">
+        <input id="cgkey" class="small" type="text" placeholder="CoinGecko demo API key (x-cg-demo-api-key)" autocomplete="off">
+        <input id="rpc" class="small" type="text" placeholder="Solana RPC URL (default: publicnode + mainnet-beta fallback)" autocomplete="off">
+        <button class="ghost" id="savecfg">Save locally</button>
+      </div>
+      <p class="small mut">Works without a key (CoinGecko public rate limits apply). A free demo key from coingecko.com/en/api/pricing raises limits. Keys are stored only in your browser's localStorage and sent only to CoinGecko. Public Solana RPCs rate-limit or block <span class="mono">getTokenLargestAccounts</span>; a custom RPC (e.g. Helius/QuickNode free tier) unlocks holder-concentration data.</p>
+    </details>
+    <div id="watchwrap" class="small" style="margin-top:10px"></div>
+  </div>
+
+  <div id="out"></div>
+
+  <p class="foot">Built for the Superteam Earn “Long Tail: AI Agents with CoinGecko Data” hackathon. Data: CoinGecko API v3 + Solana JSON-RPC (mainnet-beta). This is a research tool, not financial advice. Decisions are rule-based signals over live data — always verify before trading.</p>
+</div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const CG="https://api.coingecko.com/api/v3";
+const RPC_FALLBACKS=["https://solana-rpc.publicnode.com","https://api.mainnet-beta.solana.com"];
+const PRESETS=[
+  ["BONK","DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"],
+  ["JUP","JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"],
+  ["WIF","EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm"],
+  ["PYTH","HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3"],
+  ["USDC","EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"],
+  ["SOL (wrapped)","So11111111111111111111111111111111111111112"],
+];
+const isMint=s=>/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s.trim());
+const fmt$=v=>v==null||!isFinite(v)?"—":(Math.abs(v)>=1?"$"+v.toLocaleString("en-US",{maximumFractionDigits:2}):"$"+v.toPrecision(3));
+const fmtN=v=>v==null||!isFinite(v)?"—":Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(v);
+const fmtPct=v=>v==null||!isFinite(v)?"—":(v>=0?"+":"")+v.toFixed(2)+"%";
+const cls=v=>v==null?"":v>=0?"pos":"neg";
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function cgHeaders(){const k=localStorage.getItem("wm_cgkey");return k?{"x-cg-demo-api-key":k}:{};}
+async function cg(path){
+  let r; try{ r=await fetch(CG+path,{headers:cgHeaders()}); }
+  catch(e){ await new Promise(res=>setTimeout(res,1200)); r=await fetch(CG+path,{headers:cgHeaders()}); }
+  if(r.status===429)throw new Error("CoinGecko rate limit (429). Wait a minute or add a free demo API key above.");
+  if(!r.ok)throw new Error("CoinGecko HTTP "+r.status+" on "+path);
+  return r.json();
+}
+async function rpc(method,params){
+  const custom=localStorage.getItem("wm_rpc");
+  const urls=custom?[custom,...RPC_FALLBACKS]:RPC_FALLBACKS;
+  let lastErr;
+  for(const url of urls){
+    try{
+      const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
+      if(!r.ok)throw new Error("Solana RPC HTTP "+r.status+" ("+new URL(url).host+")");
+      const j=await r.json();
+      if(j.error)throw new Error("Solana RPC "+method+": "+(j.error.message||j.error.code));
+      return j.result;
+    }catch(e){ lastErr=e; }
+  }
+  throw lastErr;
+}
+
+/* ---------- resolution: input -> {id, mint} ---------- */
+async function resolve(q){
+  q=q.trim();
+  if(isMint(q)){
+    try{
+      const c=await cg("/coins/solana/contract/"+encodeURIComponent(q));
+      return {id:c.id,mint:q,via:"CoinGecko contract lookup /coins/solana/contract/{mint}"};
+    }catch(e){ return {id:null,mint:q,via:"mint only (no CoinGecko listing found for this mint)",cgError:e.message}; }
+  }
+  // symbol / name / id
+  try{
+    const c=await cg("/coins/"+encodeURIComponent(q.toLowerCase())+"?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false");
+    return {id:c.id,mint:(c.platforms||{}).solana||null,via:"CoinGecko id /coins/{id}"};
+  }catch(e){
+    const s=await cg("/search?query="+encodeURIComponent(q));
+    const hit=(s.coins||[])[0];
+    if(!hit)throw new Error("No CoinGecko coin matches “"+q+"”. Try a mint address or exact CoinGecko id.");
+    const c=await cg("/coins/"+hit.id+"?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false");
+    return {id:c.id,mint:(c.platforms||{}).solana||null,via:"CoinGecko search /search → /coins/{id}"};
+  }
+}
+
+/* ---------- agent decision engine (rule-based, cited) ---------- */
+function decide(m,o){
+  // m: market facts, o: on-chain facts. Returns {decision,score,reasons,risks,changeMind}
+  let score=50; const reasons=[],risks=[];
+  const add=(pts,text,risk)=>{score+=pts;(risk?risks:reasons).push((pts>=0?"+":"")+pts+" — "+text);};
+  if(m.p24!=null){
+    if(m.p24>25)add(-8,`24h move ${fmtPct(m.p24)} is parabolic — chasing here has poor risk/reward.`,true);
+    else if(m.p24>5)add(6,`24h momentum ${fmtPct(m.p24)} with 7d at ${fmtPct(m.p7)}.`);
+    else if(m.p24<-15)add(-10,`24h drop ${fmtPct(m.p24)} (7d ${fmtPct(m.p7)}) — falling knife until it stabilises.`,true);
+    else if(m.p24<-5)add(-4,`24h ${fmtPct(m.p24)}, 7d ${fmtPct(m.p7)} — downtrend.`,true);
+    else add(2,`24h move ${fmtPct(m.p24)} is orderly (7d ${fmtPct(m.p7)}, 30d ${fmtPct(m.p30)}).`);
+  }
+  if(m.p7!=null&&m.p7<-5)add(-4,`7d trend ${fmtPct(m.p7)} is still down — momentum has not turned yet.`,true);
+  if(m.p30!=null&&m.p30<-25)add(-4,`30d ${fmtPct(m.p30)} — this is a deep correction, not a dip.`,true);
+  if(m.turnover!=null){
+    if(m.turnover>0.25)add(8,`Volume/market-cap turnover ${(m.turnover*100).toFixed(1)}% in 24h — deep, active trading (${fmt$(m.vol24)} volume).`);
+    else if(m.turnover>0.05)add(4,`Turnover ${(m.turnover*100).toFixed(1)}% — healthy liquidity (${fmt$(m.vol24)} / ${fmt$(m.mcap)}).`);
+    else if(m.turnover<0.01)add(-10,`Turnover only ${(m.turnover*100).toFixed(2)}% — thin liquidity, exits will move price.`,true);
+    else add(0,`Turnover ${(m.turnover*100).toFixed(1)}% — moderate liquidity.`);
+  }
+  if(m.mcap!=null&&m.mcap<1e6)add(-8,`Market cap ${fmt$(m.mcap)} is micro-cap — manipulation and rug risk are structurally high.`,true);
+  if(m.athPct!=null&&m.athPct<-90)add(-4,`Price is ${fmtPct(m.athPct)} from ATH (${fmt$(m.ath)}) — long-term holders are deeply underwater; overhead supply.`,true);
+  if(m.trendingRank)add(5,`Currently #${m.trendingRank} on CoinGecko trending — attention is flowing in (verify it is organic).`);
+  if(m.topTickerTrust!=null){
+    if(m.topTickerTrust>=7)add(4,`Top exchange ticker trust score ${m.topTickerTrust}/10 on ${esc(m.topTickerEx||"")}.`);
+    else if(m.topTickerTrust<=3)add(-6,`Best ticker trust score is only ${m.topTickerTrust}/10 — reported volume may be inflated.`,true);
+  }
+  // on-chain
+  if(o){
+    if(o.parsed&&o.mintAuthority&&m.stable)add(-6,`Mint authority is active (${o.mintAuthority.slice(0,8)}…) — expected for an issuer-backed stablecoin, but you are trusting the issuer.`,true);
+    else if(o.parsed&&o.mintAuthority)add(-18,`Mint authority is still active (${o.mintAuthority.slice(0,8)}…) — supply can be inflated at any time.`,true);
+    else if(o.parsed&&o.mintAuthority===null)add(10,`Mint authority renounced — supply is fixed at ${fmtN(o.supplyUi)} (decimals ${o.decimals}).`);
+    if(o.parsed&&o.freezeAuthority&&m.stable)add(-5,`Freeze authority is active (${o.freezeAuthority.slice(0,8)}…) — issuer can freeze accounts (compliance feature, still a trust assumption).`,true);
+    else if(o.parsed&&o.freezeAuthority)add(-14,`Freeze authority is active (${o.freezeAuthority.slice(0,8)}…) — holder accounts can be frozen.`,true);
+    else if(o.parsed&&o.freezeAuthority===null)add(6,`Freeze authority renounced — accounts cannot be frozen by the issuer.`);
+    if(o.top10Pct!=null){
+      if(o.top10Pct>60)add(-14,`Top-10 token accounts hold ${o.top10Pct.toFixed(1)}% of supply — extreme concentration (note: includes LP/treasury accounts).`,true);
+      else if(o.top10Pct>35)add(-6,`Top-10 accounts hold ${o.top10Pct.toFixed(1)}% of supply — concentrated.`,true);
+      else add(6,`Top-10 accounts hold ${o.top10Pct.toFixed(1)}% of supply — reasonably distributed.`);
+    }
+    if(o.sigCount!=null){
+      if(o.lastTxAgeMin!=null&&o.lastTxAgeMin>1440)add(-8,`No mint-account activity in the last ${Math.round(o.lastTxAgeMin/60)}h — dormant on-chain.`,true);
+      else if(o.sigCount>=20)add(4,`On-chain activity is live: ${o.sigCount} recent signatures on the mint, latest ${o.lastTxAgeMin!=null?Math.max(0,Math.round(o.lastTxAgeMin))+" min ago":"recently"}, ${o.failedPct!=null?o.failedPct.toFixed(0)+"% failed":""}.`);
+    }
+  } else {
+    add(-6,"No Solana mint resolved — on-chain checks skipped, decision is market-data only.",true);
+  }
+  score=Math.max(0,Math.min(100,Math.round(score)));
+  const decision=score>=62?"INVESTIGATE":score>=42?"WATCH":"AVOID";
+  const changeMind=decision==="AVOID"
+    ?"Re-check if authorities are renounced, liquidity/turnover rises above ~5%, or the downtrend bases for several days."
+    :decision==="WATCH"
+    ?"Upgrade if momentum confirms with rising turnover and no authority/concentration red flags; downgrade on a >15% daily drop or liquidity drying up."
+    :"Downgrade immediately if mint/freeze authority appears, top-10 concentration jumps, or turnover collapses below ~1%.";
+  return {decision,score,reasons,risks,changeMind};
+}
+
+/* ---------- main analysis ---------- */
+let lastReport="";
+async function analyze(q){
+  const out=$("#out"); $("#go").disabled=true;
+  out.innerHTML=`<div class="card">Agent working… resolving token, fetching CoinGecko market data + Solana on-chain state.</div>`;
+  const t0=new Date();
+  try{
+    const res=await resolve(q);
+    const notes=[];
+    let coin=null,chart=null,trending=null,tickers=null;
+    if(res.id){
+      coin=await cg(`/coins/${res.id}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false`);
+      try{chart=await cg(`/coins/${res.id}/market_chart?vs_currency=usd&days=7`);}catch(e){notes.push("market_chart: "+e.message);}
+      try{const t=await cg(`/coins/${res.id}/tickers?depth=false`);tickers=(t.tickers||[]).slice(0,50);}catch(e){notes.push("tickers: "+e.message);}
+      try{trending=await cg(`/search/trending`);}catch(e){notes.push("trending: "+e.message);}
+    } else if(res.cgError) notes.push(res.cgError);
+    const mint=res.mint||(coin&&(coin.platforms||{}).solana)||null;
+
+    // on-chain
+    let onchain=null;
+    if(mint){
+      onchain={mint};
+      try{
+        const info=await rpc("getAccountInfo",[mint,{encoding:"jsonParsed"}]);
+        const parsed=info&&info.value&&info.value.data&&info.value.data.parsed;
+        if(parsed&&parsed.type==="mint"){
+          onchain.decimals=parsed.info.decimals;
+          onchain.mintAuthority=parsed.info.mintAuthority;
+          onchain.freezeAuthority=parsed.info.freezeAuthority;
+          onchain.supplyUi=Number(parsed.info.supply)/10**parsed.info.decimals;
+          onchain.program=parsed.program||info.value.owner; onchain.parsed=true;
+        } else notes.push("Mint account is not a parsed SPL mint (may be Token-2022 with extensions or a non-mint account).");
+        onchain.slot=info&&info.context&&info.context.slot;
+      }catch(e){notes.push("getAccountInfo: "+e.message);}
+      try{
+        const sigs=await rpc("getSignaturesForAddress",[mint,{limit:20}]);
+        onchain.sigCount=sigs.length;
+        onchain.failedPct=sigs.length?100*sigs.filter(s=>s.err).length/sigs.length:null;
+        const bt=sigs.find(s=>s.blockTime);
+        onchain.lastTxAgeMin=bt?(Date.now()/1000-bt.blockTime)/60:null;
+        onchain.latestSig=sigs[0]&&sigs[0].signature;
+      }catch(e){notes.push("getSignaturesForAddress: "+e.message);}
+      try{
+        const big=await rpc("getTokenLargestAccounts",[mint]);
+        const vals=(big.value||[]).map(v=>v.uiAmount||0);
+        if(onchain.supplyUi&&vals.length)onchain.top10Pct=100*vals.reduce((a,b)=>a+b,0)/onchain.supplyUi;
+        onchain.largest=big.value||[];
+      }catch(e){notes.push("getTokenLargestAccounts unavailable on this RPC ("+e.message+") — holder concentration unknown. Add a custom RPC above to enable it.");}
+    }
+
+    // market facts
+    const md=coin?coin.market_data:{};
+    const trendingRank=trending&&coin?((trending.coins||[]).findIndex(c=>c.item&&c.item.id===coin.id)+1||null):null;
+    const bestTicker=tickers&&tickers.length?tickers.reduce((a,b)=>((b.trust_score==="green"?8:b.trust_score==="yellow"?5:2)>(a.trust_score==="green"?8:a.trust_score==="yellow"?5:2)?b:a)):null;
+    const trustMap={green:8,yellow:5,red:2};
+    const m={
+      price:md.current_price&&md.current_price.usd,
+      p1:md.price_change_percentage_1h_in_currency&&md.price_change_percentage_1h_in_currency.usd,
+      p24:md.price_change_percentage_24h_in_currency?md.price_change_percentage_24h_in_currency.usd:md.price_change_percentage_24h,
+      p7:md.price_change_percentage_7d_in_currency&&md.price_change_percentage_7d_in_currency.usd,
+      p30:md.price_change_percentage_30d_in_currency&&md.price_change_percentage_30d_in_currency.usd,
+      vol24:md.total_volume&&md.total_volume.usd,
+      mcap:md.market_cap&&md.market_cap.usd,
+      ath:md.ath&&md.ath.usd, athPct:md.ath_change_percentage&&md.ath_change_percentage.usd,
+      circ:md.circulating_supply,total:md.total_supply,
+      trendingRank:trendingRank||null, stable:!!(coin&&(coin.categories||[]).some(c=>/stablecoin/i.test(c))),
+      topTickerTrust:bestTicker?trustMap[bestTicker.trust_score]??null:null,
+      topTickerEx:bestTicker?bestTicker.market&&bestTicker.market.name:null,
+    };
+    m.turnover=(m.vol24&&m.mcap)?m.vol24/m.mcap:null;
+    const verdict=decide(m,onchain);
+    const name=coin?`${coin.name} (${(coin.symbol||"").toUpperCase()})`:"Unknown token";
+    const cats=coin?(coin.categories||[]).slice(0,6):[];
+    const saneTickers=tickers?tickers.filter(t=>{const px=t.converted_last&&t.converted_last.usd,vol=t.converted_volume&&t.converted_volume.usd;
+      return px&&vol&&(!m.price||(px>m.price*0.5&&px<m.price*2))&&(!m.mcap||vol<m.mcap*2)&&(t.base||"").length<24;})
+      .sort((a,b)=>b.converted_volume.usd-a.converted_volume.usd):[];
+    const topTickers=saneTickers.slice(0,5);
+
+    lastReport=[
+      `# WhyMoved report — ${name}`,
+      `Decision: **${verdict.decision}** (score ${verdict.score}/100) · ${t0.toISOString()}`,
+      mint?`Mint: \`${mint}\``:"", coin?`CoinGecko: https://www.coingecko.com/en/coins/${coin.id}`:"",
+      `Price ${fmt$(m.price)} · 24h ${fmtPct(m.p24)} · 7d ${fmtPct(m.p7)} · 30d ${fmtPct(m.p30)} · MCap ${fmt$(m.mcap)} · Vol24h ${fmt$(m.vol24)}`,
+      onchain?`On-chain: supply ${fmtN(onchain.supplyUi)}, decimals ${onchain.decimals}, mintAuthority ${onchain.mintAuthority||"renounced"}, freezeAuthority ${onchain.freezeAuthority||"renounced"}, top10 ${onchain.top10Pct!=null?onchain.top10Pct.toFixed(1)+"%":"unknown"}`:"",
+      "Signals:",...verdict.reasons.map(r=>"- "+r),...verdict.risks.map(r=>"- ⚠ "+r),
+      "What would change my mind: "+verdict.changeMind,
+      "_Live data: CoinGecko API v3 + Solana mainnet-beta RPC. Not financial advice._"
+    ].filter(Boolean).join("\n");
+
+    out.innerHTML=`
+    <div class="card">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <div><div style="font-size:24px;font-weight:800">${esc(name)}</div>
+        <div class="small mut">${coin?`CoinGecko rank #${coin.market_cap_rank??"—"} · `:""}resolved via ${esc(res.via)} · fetched ${t0.toLocaleString()}</div></div>
+        <div style="text-align:right"><div class="decision d-${verdict.decision}">${verdict.decision}</div>
+        <div class="small mut">agent score ${verdict.score}/100</div></div>
+      </div>
+      <div class="scorebar" style="margin:12px 0"><i style="width:${verdict.score}%"></i></div>
+      ${cats.map(c=>`<span class="tag">${esc(c)}</span>`).join("")}
+      <div class="grid">
+        <div class="stat"><span>Price</span><b>${fmt$(m.price)}</b></div>
+        <div class="stat"><span>1h / 24h</span><b><span class="${cls(m.p1)}">${fmtPct(m.p1)}</span> / <span class="${cls(m.p24)}">${fmtPct(m.p24)}</span></b></div>
+        <div class="stat"><span>7d / 30d</span><b><span class="${cls(m.p7)}">${fmtPct(m.p7)}</span> / <span class="${cls(m.p30)}">${fmtPct(m.p30)}</span></b></div>
+        <div class="stat"><span>Market cap</span><b>${fmt$(m.mcap)}</b></div>
+        <div class="stat"><span>Volume 24h</span><b>${fmt$(m.vol24)}</b></div>
+        <div class="stat"><span>Turnover</span><b>${m.turnover!=null?(m.turnover*100).toFixed(1)+"%":"—"}</b></div>
+        <div class="stat"><span>From ATH</span><b class="${cls(m.athPct)}">${fmtPct(m.athPct)}</b></div>
+        <div class="stat"><span>Trending</span><b>${m.trendingRank?"#"+m.trendingRank:"—"}</b></div>
+      </div>
+      ${chart&&chart.prices?`<div class="small mut">7-day price (CoinGecko market_chart, ${chart.prices.length} points)</div><canvas id="spark" width="1000" height="140"></canvas>`:""}
+      <h3>Why — cited signals</h3>
+      <ul class="reasons">${verdict.reasons.map(r=>`<li>${esc(r)}</li>`).join("")||"<li>No positive signals.</li>"}</ul>
+      ${verdict.risks.length?`<h3>Risks</h3><ul class="reasons">${verdict.risks.map(r=>`<li>${esc(r)}</li>`).join("")}</ul>`:""}
+      <div class="okbox"><b>What would change my mind:</b> ${esc(verdict.changeMind)}</div>
+      <div class="row" style="margin-top:12px">
+        <button class="ghost" id="copy">Copy report (Markdown)</button>
+        <button class="ghost" id="watch">＋ Watchlist (re-check later)</button>
+        ${coin?`<a href="https://www.coingecko.com/en/coins/${esc(coin.id)}" target="_blank" rel="noopener"><button class="ghost">CoinGecko ↗</button></a>`:""}
+        ${mint?`<a href="https://solscan.io/token/${esc(mint)}" target="_blank" rel="noopener"><button class="ghost">Solscan ↗</button></a>`:""}
+      </div>
+    </div>
+    ${onchain?`<div class="card"><h3 style="margin-top:0">Solana on-chain state (live RPC${onchain.slot?`, slot ${onchain.slot}`:""})</h3>
+      <table>
+        <tr><th>Mint</th><td class="mono">${esc(mint)}</td></tr>
+        <tr><th>Supply / decimals</th><td>${fmtN(onchain.supplyUi)} · ${onchain.decimals??"—"} ${m.circ?`(CoinGecko circulating: ${fmtN(m.circ)})`:""}</td></tr>
+        <tr><th>Mint authority</th><td>${!onchain.parsed?"unknown (mint not parsed)":onchain.mintAuthority?`<span class="err">${esc(onchain.mintAuthority)}</span>`:`<span class="pos">renounced (null)</span>`}</td></tr>
+        <tr><th>Freeze authority</th><td>${!onchain.parsed?"unknown (mint not parsed)":onchain.freezeAuthority?`<span class="err">${esc(onchain.freezeAuthority)}</span>`:`<span class="pos">renounced (null)</span>`}</td></tr>
+        <tr><th>Top-10 concentration</th><td>${onchain.top10Pct!=null?onchain.top10Pct.toFixed(2)+"% of supply":"unknown on this RPC (see notes)"}</td></tr>
+        <tr><th>Recent activity</th><td>${onchain.sigCount??"—"} signatures sampled · latest ${onchain.lastTxAgeMin!=null?Math.max(0,Math.round(onchain.lastTxAgeMin))+" min ago":"—"} · failed ${onchain.failedPct!=null?onchain.failedPct.toFixed(0)+"%":"—"}${onchain.latestSig?` · <a href="https://solscan.io/tx/${esc(onchain.latestSig)}" target="_blank" rel="noopener">latest tx ↗</a>`:""}</td></tr>
+      </table></div>`:`<div class="card warnbox">No Solana mint resolved for this token, so on-chain checks were skipped.</div>`}
+    ${topTickers.length?`<div class="card"><h3 style="margin-top:0">Top tickers by volume (CoinGecko)</h3>
+      <table><tr><th>Exchange</th><th>Pair</th><th>Price</th><th>Volume 24h</th><th>Trust</th></tr>
+      ${topTickers.map(t=>`<tr><td>${esc(t.market&&t.market.name)}</td><td>${esc(String(t.base).slice(0,14))}/${esc(String(t.target).slice(0,14))}</td><td>${fmt$(t.converted_last&&t.converted_last.usd)}</td><td>${fmt$(t.converted_volume&&t.converted_volume.usd)}</td><td>${esc(t.trust_score||"—")}</td></tr>`).join("")}
+      </table></div>`:""}
+    ${notes.length?`<div class="card"><h3 style="margin-top:0">Data notes (honest degradation)</h3><ul class="reasons">${notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul></div>`:""}
+    <div class="card small mut">Sources &amp; endpoints used this run: CoinGecko <span class="mono">/coins/{id}</span>, <span class="mono">/coins/{id}/market_chart</span>, <span class="mono">/coins/{id}/tickers</span>, <span class="mono">/search/trending</span>${isMint(q)?`, <span class="mono">/coins/solana/contract/{mint}</span>`:""} · Solana RPC <span class="mono">getAccountInfo</span>, <span class="mono">getSignaturesForAddress</span>, <span class="mono">getTokenLargestAccounts</span>. Fetched ${t0.toISOString()}.</div>`;
+
+    if(chart&&chart.prices)drawSpark(chart.prices.map(p=>p[1]));
+    $("#copy").onclick=async()=>{await navigator.clipboard.writeText(lastReport);$("#copy").textContent="Copied ✓";};
+    $("#watch").onclick=()=>{const w=JSON.parse(localStorage.getItem("wm_watch")||"[]");
+      const key=mint||res.id; if(!w.find(x=>x.key===key))w.push({key,label:name,decision:verdict.decision,score:verdict.score,at:t0.toISOString()});
+      localStorage.setItem("wm_watch",JSON.stringify(w));renderWatch();$("#watch").textContent="Watching ✓";};
+  }catch(e){
+    out.innerHTML=`<div class="card"><span class="err"><b>Agent could not complete the analysis:</b> ${esc(e.message)}</span>
+    <p class="small mut">Common causes: CoinGecko public rate limit (add a free demo key above), a mint with no CoinGecko listing, or RPC throttling (add a custom RPC). Nothing was faked — no data, no decision.</p></div>`;
+  }finally{$("#go").disabled=false;}
+}
+function drawSpark(vals){
+  const c=$("#spark");if(!c)return;const x=c.getContext("2d");
+  const min=Math.min(...vals),max=Math.max(...vals),W=c.width,H=c.height;
+  x.clearRect(0,0,W,H);x.beginPath();
+  vals.forEach((v,i)=>{const px=i/(vals.length-1)*W,py=H-8-((v-min)/((max-min)||1))*(H-16);i?x.lineTo(px,py):x.moveTo(px,py);});
+  x.strokeStyle=vals[vals.length-1]>=vals[0]?"#14f195":"#ff5470";x.lineWidth=2.5;x.stroke();
+}
+function renderWatch(){
+  const w=JSON.parse(localStorage.getItem("wm_watch")||"[]");
+  $("#watchwrap").innerHTML=w.length?`Watchlist: `+w.map(x=>`<button class="chip" data-k="${esc(x.key)}">${esc(x.label)} · ${esc(x.decision)} ${x.score}</button>`).join(" ")+` <span class="mut">(click to re-check; decision stored ${esc(w[w.length-1].at.slice(0,10))})</span>`:"";
+  document.querySelectorAll("#watchwrap .chip").forEach(b=>b.onclick=()=>{$("#q").value=b.dataset.k;analyze(b.dataset.k);});
+}
+$("#presets").innerHTML=PRESETS.map(p=>`<button class="chip" data-m="${p[1]}">${p[0]}</button>`).join("");
+document.querySelectorAll("#presets .chip").forEach(b=>b.onclick=()=>{$("#q").value=b.dataset.m;analyze(b.dataset.m);});
+$("#go").onclick=()=>{const q=$("#q").value.trim();if(q)analyze(q);};
+$("#q").addEventListener("keydown",e=>{if(e.key==="Enter")$("#go").click();});
+$("#cgkey").value=localStorage.getItem("wm_cgkey")||"";
+$("#rpc").value=localStorage.getItem("wm_rpc")||"";
+$("#savecfg").onclick=()=>{
+  const k=$("#cgkey").value.trim(),r=$("#rpc").value.trim();
+  k?localStorage.setItem("wm_cgkey",k):localStorage.removeItem("wm_cgkey");
+  r?localStorage.setItem("wm_rpc",r):localStorage.removeItem("wm_rpc");
+  $("#savecfg").textContent="Saved ✓";setTimeout(()=>$("#savecfg").textContent="Save locally",1500);
+};
+renderWatch();
+// Deep link: ?token=<mint-or-id> auto-runs (used by the demo + judges)
+const start=new URLSearchParams(location.search).get("token");
+if(start){$("#q").value=start;analyze(start);}
+</script>
+</body>
+</html>
